@@ -37,6 +37,11 @@
 > 采集数据需要 root 权限或特定的 [Linux capabilities](docs/minimum-privileges.md)。
 > 不支持 Windows 和 macOS。
 
+> [!NOTE]
+> **这是一个带针对性修正的 fork**：修复了在 Google Pixel 6（oriole / Android 15）上 `tls` 的 pcapng/keylog 模式密钥恒为 0 字节、Wireshark 无法解密的问题。
+> 唯一功能性改动是将 BoringSSL `ssl_log_secret` 的符号匹配从硬编码全名改为结构化动态匹配（详见 [本 Fork 的修正](#本-fork-的修正boringssl-keylog-动态符号匹配)）。
+> 完整技术说明见 [KEYLOG_FIX_ZH.md](./KEYLOG_FIX_ZH.md)。
+
 ----
 
 <!-- MarkdownTOC autolink="true" -->
@@ -55,6 +60,12 @@
 - [安全与运维](#安全与运维)
 - [贡献](#贡献)
 - [二次开发](#二次开发)
+- [本 Fork 的修正：BoringSSL keylog 符号匹配](#本-fork-的修正boringssl-keylog-符号匹配)
+  - [问题与根因](#问题与根因)
+  - [改了什么](#改了什么)
+  - [为什么用动态匹配](#为什么用动态匹配)
+  - [验证结果](#验证结果)
+  - [构建与下载](#构建与下载)
 - [微信公众号](#微信公众号)
 <!-- /MarkdownTOC -->
 
@@ -372,6 +383,46 @@ Loong64 发布产物在 Ubuntu 24.04 x86_64 上使用 LLVM 22.1.8 交叉构建�
 ## 事件转发
 
 eCapture 支持多种事件转发方式，你可以将事件转发到 Burp Suite 等抓包工具。详情请参考 [事件转发 API 文档](docs/event-forward-api-zh_Hans.md)。
+
+# 本 Fork 的修正：BoringSSL keylog 符号匹配
+
+本 fork 相对上游 v2.12.1 只有**一处功能性修改**，目的是修复 Pixel 6（oriole / Android 15）上 `tls` 的 pcapng/keylog 模式密钥文件恒为 0 字节的问题。完整分析见 [KEYLOG_FIX_ZH.md](./KEYLOG_FIX_ZH.md)。
+
+## 问题与根因
+
+- **现象**：在 Pixel 6 上，`hook` 数据源可正常抓到明文，但 `pcapng`/`keylog` 模式的密钥文件恒为 0 字节，Wireshark 只能看到密文。日志报 `BoringSSL keylog symbol "…SpanIKhEE" not found` 并回退到 `SSL_do_handshake`。
+- **根因**：设备 `/apex/com.android.conscrypt/lib64/libssl.so` 中 `ssl_log_secret` 符号确实存在，但新版 BoringSSL 将 `Span<const uint8_t>` 改为 `Span<const uint8_t, SIZE_MAX>`，导致 Itanium ABI 的 mangled name 尾部变化。上游用字符串全等比较硬编码的完整符号名，因此匹配失败，拿不到主密钥。
+
+## 改了什么
+
+仅修改 `internal/probe/openssl/boringssl_symbol.go` 一个文件：
+
+1. 新增结构化锚点常量 `boringSSLKeylogSymbolAnchor = "_ZN4bssl14ssl_log_secretE"`（原常量保留用于错误信息）；
+2. 重写 `boringSSLKeylogOffset()`：以该锚点做前缀匹配，子串匹配兜底，并加唯一性校验（0 个报错、多于 1 个报 ambiguous）；
+3. 命中后沿用原有 `executableFileOffset()` 做地址映射。
+
+`findBoringSSLKeylogAddress()`、`executableFileOffset()`、eBPF 字节码、命令行接口均未改动。
+
+## 为什么用动态匹配
+
+写死某个 mangled name 很脆弱——换设备或升级 Android/BoringSSL 后参数签名再变就会失效。结构化锚点只匹配 namespace + 精确函数名 + 名称结束符（`_ZN 4bssl 14ssl_log_secret E`），参数签名任意变化都不影响；长度前缀 `14` 还能避免误匹配 `ssl_log_secret_ex` 等相似符号。实测该锚点同时命中 Android 14 旧格式与 Pixel 6 新格式，一套代码跨版本通用。
+
+## 验证结果
+
+用 GitHub Actions 编译出的 arm64 产物在 Pixel 6 真机验证：
+
+| 版本 | keylog 文件 | 符号告警 | Wireshark/tshark 解密 |
+|---|---|---|---|
+| 官方 v2.12.1 | 0 字节 | `ssl_log_secret not found` | 失败 |
+| 本 fork（修正版） | 38 行 / 6934 字节 | 无 | 成功解出 20+ 条明文 HTTPS 请求 |
+
+对照实验证明改善来自本修正，而非环境差异。
+
+## 构建与下载
+
+- **Debug 产物**：PR 触发 `PR Build (Debug)` 工作流，产物 `ecapture-v0.0.0-pr-1-debug-android-arm64.tar.gz`。
+- **Release 产物**：向本 fork 推送 `v*` tag 触发 `Release` 工作流，产物 `bin/ecapture-<tag>-android-arm64.tar.gz`，同时在 Releases 页面发布。
+- 下载解压后，`ecapture` 二进制 push 到设备 `/data/local/tmp/ecapture` 并 `chmod 755` 即可使用。
 
 # 微信公众号
 

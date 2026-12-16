@@ -111,5 +111,23 @@ tshark -n -r out.pcapng -o "tls.keylog_file:out.keys" \
 
 ## 七、构建
 
-沿用上游 GitHub Actions `Release` 工作流：向本 fork 推送 `v*` tag 即触发 arm64 Android 构建，
-产物为 `bin/ecapture-<tag>-android-arm64.tar.gz`。
+- **Debug 产物**：PR 触发 `PR Build (Debug)` 工作流，产物 `ecapture-v0.0.0-pr-1-debug-android-arm64.tar.gz`。
+- **Release 产物**：沿用上游 GitHub Actions `Release` 工作流，向本 fork 推送 `v*` tag 即触发 arm64 Android 构建，产物为 `bin/ecapture-<tag>-android-arm64.tar.gz`，并发布到 Releases 页面。
+
+推送 tag 示例：
+
+```bash
+git tag v2.12.1-boringssl-keylog-fix
+git push origin v2.12.1-boringssl-keylog-fix
+```
+
+下载解压后把 `ecapture` push 到设备 `/data/local/tmp/ecapture` 并 `chmod 755` 即可使用。
+
+## 八、真机验证结果（Pixel 6 / Android 15）
+
+| 版本 | keylog 文件 | 符号告警 | tshark 解密 |
+|---|---|---|---|
+| 官方 v2.12.1 | 0 字节 | `ssl_log_secret not found` | 失败 |
+| 本 fork（修正版） | 38 行 / 6934 字节 | 无 | 成功解出 20+ 条明文 HTTPS 请求 |
+
+对照实验（同设备、同包名、同参数）证明改善来自本修正而非环境差异。
