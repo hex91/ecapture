@@ -39,7 +39,7 @@
 
 > [!NOTE]
 > **这是一个带针对性修正的 fork**：修复了在 Google Pixel 6（oriole / Android 15）上 `tls` 的 pcapng/keylog 模式密钥恒为 0 字节、Wireshark 无法解密的问题。
-> 唯一功能性改动是将 BoringSSL `ssl_log_secret` 的符号匹配从硬编码全名改为结构化动态匹配（详见 [本 Fork 的修正](#本-fork-的修正boringssl-keylog-动态符号匹配)）。
+> 唯一功能性改动是将 BoringSSL `ssl_log_secret` 的符号匹配从硬编码全名改为结构化动态匹配（详见 [本 Fork 的修正](#本-fork-的修正boringssl-keylog-符号匹配)）。
 > 完整技术说明见 [KEYLOG_FIX_ZH.md](./KEYLOG_FIX_ZH.md)。
 
 ----
