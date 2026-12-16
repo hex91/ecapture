@@ -36,6 +36,9 @@
 > Capturing data requires root privileges or specific [Linux capabilities](docs/minimum-privileges.md).
 > Does not support Windows or macOS.
 
+> [!NOTE]
+> **This is a fork with a targeted fix**: it resolves the issue where `tls` pcapng/keylog mode produced a 0-byte key log on Google Pixel 6 (oriole / Android 15), making Wireshark decryption impossible. The only functional change replaces the hardcoded BoringSSL `ssl_log_secret` symbol name with structured dynamic matching. See [Fork patch](#fork-patch-boringssl-keylog-symbol-matching) and the full Chinese write-up [KEYLOG_FIX_ZH.md](./KEYLOG_FIX_ZH.md).
+
 ----
 
 <!-- MarkdownTOC autolink="true" -->
@@ -54,6 +57,7 @@
 - [Security & operations](#security--operations)
 - [Contributing](#contributing)
 - [Compilation](#compilation)
+- [Fork patch: BoringSSL keylog symbol matching](#fork-patch-boringssl-keylog-symbol-matching)
 <!-- /MarkdownTOC -->
 
 # Introduction
@@ -385,3 +389,36 @@ After eCapture is running, you can dynamically modify configurations through HTT
 ## Event forwarding
 
 eCapture supports multiple event-forwarding methods. You can forward events to packet capture software such as Burp Suite. For details, refer to the [Event Forwarding API documentation](./docs/event-forward-api.md).
+
+# Fork patch: BoringSSL keylog symbol matching
+
+This fork has a single functional change over upstream v2.12.1, fixing the 0-byte key log produced by `tls` pcapng/keylog mode on Pixel 6 (oriole / Android 15). Full analysis: [KEYLOG_FIX_ZH.md](./KEYLOG_FIX_ZH.md).
+
+## Problem and root cause
+
+On Pixel 6, the `hook` data source captures plaintext fine, but `pcapng`/`keylog` mode yields a 0-byte key file with the log warning `BoringSSL keylog symbol "…SpanIKhEE" not found`. The `ssl_log_secret` symbol exists in the device's `libssl.so`, but newer BoringSSL changed `Span<const uint8_t>` to `Span<const uint8_t, SIZE_MAX>`, altering the Itanium ABI mangled name. Upstream compares the full hardcoded name for equality, so matching fails.
+
+## What changed
+
+Only `internal/probe/openssl/boringssl_symbol.go` is modified:
+
+1. Added structured anchor `boringSSLKeylogSymbolAnchor = "_ZN4bssl14ssl_log_secretE"` (the original constant is kept for error messages).
+2. Rewrote `boringSSLKeylogOffset()` to match by prefix on that anchor, with a substring fallback and uniqueness checks.
+3. Kept the existing `executableFileOffset()` address mapping.
+
+No changes to eBPF bytecode, the CLI, or other functions.
+
+## Why dynamic matching
+
+Hardcoding one mangled name is fragile—any future ABI change breaks it. The structured anchor matches only namespace + exact function name + name terminator, so parameter-signature changes are irrelevant; the `14` length prefix prevents lookalike matches such as `ssl_log_secret_ex`. Verified against both the Android 14 and Pixel 6 manglings.
+
+## Verification
+
+| Version | keylog file | Symbol warning | Decryption |
+|---|---|---|---|
+| Upstream v2.12.1 | 0 bytes | `ssl_log_secret not found` | Failed |
+| This fork | 38 lines / 6934 bytes | none | 20+ plaintext HTTPS requests recovered |
+
+## Build and download
+
+The `Release` workflow builds arm64 Android artifacts (`ecapture-<tag>-android-arm64.tar.gz`) when a `v*` tag is pushed. Extract and push the `ecapture` binary to `/data/local/tmp/ecapture` on the device.
